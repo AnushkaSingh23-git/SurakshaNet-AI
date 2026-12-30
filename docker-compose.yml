@@ -1,0 +1,53 @@
+# Runs the whole platform locally:  docker compose up --build
+#   Frontend  http://localhost:8080
+#   Backend   http://localhost:8000  (API docs at /docs)
+#
+# Set secrets in a .env file next to this one (never commit it):
+#   SECRET_KEY=...            long random string
+#   POLICE_EMAIL=...          first police officer account
+#   POLICE_PASSWORD=...       at least 8 characters
+#   ANTHROPIC_API_KEY=...     optional, enables Claude AI analysis
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      POLICE_EMAIL: ${POLICE_EMAIL:-}
+      POLICE_PASSWORD: ${POLICE_PASSWORD:-}
+      POLICE_NAME: ${POLICE_NAME:-Police Officer}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ALLOWED_ORIGINS: http://localhost:8080
+      PUBLIC_BASE_URL: http://localhost:8000
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:8000
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+volumes:
+  mongo-data:

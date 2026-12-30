@@ -1,10 +1,23 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-export const generatePdf = (analysisResult) => {
+const PAGE_BOTTOM = 280;
+
+export const generatePdf = (analysisResult, caseNumber) => {
   const doc = new jsPDF();
 
-  const caseId = "SN-" + new Date().getTime().toString().slice(-8);
+  const caseId = caseNumber || "SN-" + new Date().getTime().toString().slice(-8);
+  const score = analysisResult.score ?? 0;
+  const confidence = analysisResult.confidence ?? 0;
+
+  // Start a new page when the next block would not fit on the current one.
+  const ensureSpace = (y, needed) => {
+    if (y + needed > PAGE_BOTTOM) {
+      doc.addPage();
+      return 20;
+    }
+    return y;
+  };
 
   const extractedData = {
     phone: analysisResult.phone?.length
@@ -55,9 +68,10 @@ export const generatePdf = (analysisResult) => {
       ["Case ID", caseId],
       ["Generated", new Date().toLocaleString()],
       ["Officer", "AI Investigation Engine"],
+      ...(analysisResult.city ? [["City", analysisResult.city]] : []),
       ["Risk Level", analysisResult.risk],
-      ["Risk Score", `${analysisResult.score}%`],
-      ["Confidence", `${analysisResult.confidence}%`],
+      ["Risk Score", `${score}%`],
+      ["Confidence", `${confidence}%`],
       ["Scam Type", analysisResult.type],
     ],
 
@@ -69,9 +83,12 @@ export const generatePdf = (analysisResult) => {
     },
   });
 
-  let y = doc.lastAutoTable.finalY + 12;
+  let y = ensureSpace(doc.lastAutoTable.finalY + 12, 50);
 
   // ===== RISK ANALYSIS =====
+
+  const riskColor =
+    analysisResult.risk === "High" ? [200, 0, 0] : analysisResult.risk === "Medium" ? [217, 119, 6] : [22, 163, 74];
 
   doc.setFillColor(255, 245, 245);
 
@@ -79,7 +96,7 @@ export const generatePdf = (analysisResult) => {
 
   doc.setFontSize(16);
 
-  doc.setTextColor(200, 0, 0);
+  doc.setTextColor(...riskColor);
 
   doc.text("RISK ANALYSIS", 20, y + 5);
 
@@ -89,11 +106,12 @@ export const generatePdf = (analysisResult) => {
 
   doc.text(`Risk Level : ${analysisResult.risk}`, 25, y + 15);
 
-  doc.text(`Risk Score : ${analysisResult.score}%`, 25, y + 23);
+  doc.text(`Risk Score : ${score}%`, 25, y + 23);
 
-  doc.text(`Confidence : ${analysisResult.confidence}%`, 110, y + 15);
+  doc.text(`Confidence : ${confidence}%`, 110, y + 15);
 
-  doc.text(`Scam Type : ${analysisResult.type}`, 110, y + 23);
+  // Long scam types are wrapped so they stay inside the box.
+  doc.text(doc.splitTextToSize(`Scam Type : ${analysisResult.type}`, 80), 110, y + 23);
 
   y += 50;
 
@@ -125,7 +143,7 @@ export const generatePdf = (analysisResult) => {
     },
   });
 
-  y = doc.lastAutoTable.finalY + 12;
+  y = ensureSpace(doc.lastAutoTable.finalY + 12, 30);
 
   // ===== SUSPICIOUS FINDINGS =====
 
@@ -151,7 +169,7 @@ export const generatePdf = (analysisResult) => {
     },
   });
 
-  y = doc.lastAutoTable.finalY + 12;
+  y = ensureSpace(doc.lastAutoTable.finalY + 12, 30);
 
   // ===== AI EXPLANATION =====
 
@@ -163,13 +181,13 @@ export const generatePdf = (analysisResult) => {
 
   autoTable(doc, {
     startY: y,
-    body: analysisResult.explanation?.map((item) => [item]) || [
-      ["No explanation available"],
-    ],
+    body: analysisResult.explanation?.length
+      ? analysisResult.explanation.map((item) => [item])
+      : [["No explanation available"]],
     theme: "plain",
   });
 
-  y = doc.lastAutoTable.finalY + 12;
+  y = ensureSpace(doc.lastAutoTable.finalY + 12, 30);
 
   // ===== RECOMMENDATIONS =====
 
@@ -181,9 +199,9 @@ export const generatePdf = (analysisResult) => {
 
   autoTable(doc, {
     startY: y,
-    body: analysisResult.recommendation?.map((item) => [item]) || [
-      ["No recommendation available"],
-    ],
+    body: analysisResult.recommendation?.length
+      ? analysisResult.recommendation.map((item) => [item])
+      : [["No recommendation available"]],
     theme: "striped",
     headStyles: {
       fillColor: [0, 150, 0],
@@ -193,12 +211,31 @@ export const generatePdf = (analysisResult) => {
 
   y = doc.lastAutoTable.finalY + 15;
 
+  // ===== SUMMARY, ORIGINAL CONTENT AND SCREENSHOT TEXT =====
+
+  const textSections = [
+    ["SUMMARY", analysisResult.summary],
+    [analysisResult.kind === "url" ? "REPORTED LINK" : "ORIGINAL MESSAGE", analysisResult.content],
+    ["TEXT EXTRACTED FROM SCREENSHOT", analysisResult.extracted_text],
+  ];
+  textSections.forEach(([title, text]) => {
+    if (!text) return;
+    y = ensureSpace(y, 30);
+    doc.setFontSize(16);
+    doc.setTextColor(0, 102, 204);
+    doc.text(title, 20, y);
+    autoTable(doc, {
+      startY: y + 6,
+      body: [[text]],
+      theme: "plain",
+      styles: { fontSize: 9 },
+    });
+    y = doc.lastAutoTable.finalY + 15;
+  });
+
   // ===== FOOTER =====
 
-  if (y > 250) {
-    doc.addPage();
-    y = 30;
-  }
+  y = ensureSpace(y, 40);
 
   doc.setDrawColor(180);
   doc.line(20, y, 190, y);
